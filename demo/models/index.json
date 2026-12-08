@@ -1,0 +1,13 @@
+{
+  "models": [
+    {
+      "name": "sofa",
+      "file": "sofa.glb",
+      "size": [
+        4,
+        1.8,
+        1.6
+      ]
+    }
+  ]
+}

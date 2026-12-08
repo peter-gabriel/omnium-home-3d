@@ -5,7 +5,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { aoBand, aoTexture, floorKind, floorTexture, MAX_ROOM_LIGHTS, roomLightMaterial, wallBox } from './render-fx';
 import { bounds, roomLabel, signedArea, wallSegments, type Device, type Floor, type Room } from './house';
-import type { HassEntity, StairConfig, Vec2 } from './types';
+import type { FurnitureConfig, HassEntity, StairConfig, Vec2 } from './types';
+import { loadModel, placeFurniture, placeholderFurniture } from './furniture';
 import { deviceVisual, deviceName, speakerText, stateText } from './states';
 
 export interface SceneOptions {
@@ -16,6 +17,8 @@ export interface SceneOptions {
   quality?: 'high' | 'low';
   /** graus: quanto a planta está girada em relação ao norte (0 = topo da planta é o norte) */
   north?: number;
+  /** visual padrão dos móveis 3D */
+  furnitureLook?: 'maquete' | 'real';
 }
 
 export interface SceneCallbacks {
@@ -281,6 +284,7 @@ export class HouseScene {
       for (const room of floor.rooms) {
         this.buildRoom(room, fv, wallGeos, aoGeos);
         for (const d of room.devices) this.buildDevice(d, room, fv);
+        for (const f of room.furniture) this.buildFurniture(f, fv);
       }
       // um objeto por piso para todas as paredes (e outro para as sombras de contato): bem menos chamadas de desenho
       if (wallGeos.length) {
@@ -444,6 +448,30 @@ export class HouseScene {
   }
 
   /** escada reta de `from` (embaixo) até `to` (chega no piso de cima) */
+  /** móvel 3D: o modelo chega depois (download); entra no piso já com o esmaecimento e a sombra atuais */
+  private buildFurniture(f: FurnitureConfig, fv: FloorView) {
+    const mats: THREE.Material[] = [];
+    const look = f.look ?? this.opts.furnitureLook ?? 'maquete';
+    loadModel(f.model)
+      .then(
+        (model) => placeFurniture(model, f, look, mats),
+        (e) => {
+          console.warn(`omnium-home-3d: could not load ${f.model}`, e);
+          return placeholderFurniture(f, mats);
+        },
+      )
+      .then((obj) => {
+        if (this.disposed) return;
+        fv.group.add(obj);
+        fv.mats.push(...mats);
+        for (const m of mats) setFade(m, fv.opacity);
+        obj.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) o.castShadow = fv.casting && this.opts.quality !== 'low';
+        });
+        this.dirty = true;
+      });
+  }
+
   private buildStairs(s: StairConfig, rise: number, fv: FloorView) {
     const [ax, ay] = s.from;
     const [bx, by] = s.to;
@@ -876,7 +904,10 @@ export class HouseScene {
     return { ...(h.object.userData as { kind: string; id: string; index: number }), point: h.point };
   }
 
+  private disposed = false;
+
   dispose() {
+    this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
     this.controls.dispose();

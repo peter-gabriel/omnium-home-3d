@@ -24,22 +24,31 @@ import {
 } from './editor-geom';
 import { applyPlan, computePlan, type SyncItem, type SyncNote } from './area-sync';
 import { demoFloors, isLightSwitch, roomLabel, signedArea, wallSegments } from './house';
-import type { BackgroundConfig, CardConfig, DeviceConfig, FloorConfig, Hass, RoomConfig, Vec2 } from './types';
+import type { BackgroundConfig, CardConfig, DeviceConfig, FloorConfig, FurnitureConfig, Hass, RoomConfig, Vec2 } from './types';
+import { loadModel, modelSize } from './furniture';
 
-type Tool = 'select' | 'rect' | 'poly' | 'door' | 'device' | 'stairs' | 'scale' | 'bg';
+interface LibraryModel {
+  name: string;
+  url: string;
+  size?: [number, number, number];
+}
+
+type Tool = 'select' | 'rect' | 'poly' | 'door' | 'device' | 'furniture' | 'stairs' | 'scale' | 'bg';
 type Sel =
   | null
   | { k: 'room'; ri: number }
   | { k: 'opening'; ri: number; oi: number }
   | { k: 'device'; ri: number; di: number }
+  | { k: 'furniture'; ri: number; fi: number }
   | { k: 'stairs'; si: number };
 
 type Drag =
   | { k: 'pan'; sx: number; sy: number; vx: number; vy: number }
   | { k: 'vertex'; ri: number; vi: number }
-  | { k: 'room'; ri: number; start: Vec2; poly: Vec2[]; devs: Vec2[] }
+  | { k: 'room'; ri: number; start: Vec2; poly: Vec2[]; devs: Vec2[]; furn: Vec2[] }
   | { k: 'opening'; links: [number, number][] }
   | { k: 'device'; ri: number; di: number }
+  | { k: 'furniture'; ri: number; fi: number; start: Vec2; from: Vec2 }
   | { k: 'stairs'; si: number; start: Vec2; from: Vec2; to: Vec2 }
   | { k: 'bg'; start: Vec2; x: number; y: number };
 
@@ -68,6 +77,7 @@ const TOOLS = (): [Tool, string, string][] => [
   ['door', L().toolDoor, 'M5 21V3h11v2h3v16h-2V7h-1v14zm6-8h2v-2h-2z'],
   ['stairs', L().toolStairs, 'M15 5v4h-4v4H7v4H3v2h6v-4h4v-4h4V7h4V5z'],
   ['device', L().toolDevice, 'M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7m0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5'],
+  ['furniture', L().toolFurniture, 'M7 8a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v2.2A2.5 2.5 0 0 0 15 13v1H9v-1a2.5 2.5 0 0 0-2-2.8zm-2 4a1.5 1.5 0 0 1 3 0v3h8v-3a1.5 1.5 0 0 1 3 0v5a1 1 0 0 1-1 1h-1v1.5h-2V18H9v1.5H7V18H6a1 1 0 0 1-1-1z'],
 ];
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
@@ -101,6 +111,9 @@ export class OmniumHome3dEditor extends LitElement {
     _draft: { state: true },
     _scalePts: { state: true },
     _pending: { state: true },
+    _pendingModel: { state: true },
+    _library: { state: true },
+    _modelUrl: { state: true },
     _q: { state: true },
     _msg: { state: true },
     _sync: { state: true },
@@ -116,6 +129,11 @@ export class OmniumHome3dEditor extends LitElement {
   declare _draft: Draft | undefined;
   declare _scalePts: Vec2[];
   declare _pending: DeviceConfig | undefined;
+  /** móvel escolhido na biblioteca, esperando o toque na planta */
+  declare _pendingModel: LibraryModel | undefined;
+  /** modelos de <furniture_library>/index.json (gerado pelo `npm run furniture`) */
+  declare _library: LibraryModel[] | undefined;
+  declare _modelUrl: string;
   declare _q: string;
   declare _msg: string | undefined;
   declare _sync: { items: SyncItem[]; notes: SyncNote[]; busy?: boolean } | undefined;
@@ -133,6 +151,7 @@ export class OmniumHome3dEditor extends LitElement {
     this._floors = [];
     this._fi = 0;
     this._tool = 'select';
+    this._modelUrl = '';
     this._sel = null;
     this._view = { x: 40, y: 40, s: 50 };
     this._scalePts = [];
@@ -194,7 +213,7 @@ export class OmniumHome3dEditor extends LitElement {
     const out: RoomConfig = { ...r, polygon: roomPoly(r).map(([x, y]) => [r3(x), r3(y)] as Vec2) };
     delete out.rect;
     if (!out.name) delete out.name;
-    for (const k of ['openings', 'devices'] as const) if (!out[k]?.length) delete out[k];
+    for (const k of ['openings', 'devices', 'furniture'] as const) if (!out[k]?.length) delete out[k];
     for (const k of ['area', 'temperature', 'humidity', 'motion', 'color', 'wall_height'] as const)
       if (out[k] === '' || out[k] === undefined) delete out[k];
     return out;
@@ -311,6 +330,12 @@ export class OmniumHome3dEditor extends LitElement {
           this._sel = { k: 'opening', ri: num('ri'), oi: num('oi') };
           this._commit();
           this._drag = { k: 'opening', links: linkedOpenings(rooms, num('ri'), num('oi')) };
+        } else if (kind === 'furniture') {
+          const ri = num('ri');
+          const fi = num('fi');
+          this._sel = { k: 'furniture', ri, fi };
+          this._commit();
+          this._drag = { k: 'furniture', ri, fi, start: p, from: [...rooms[ri].furniture![fi].pos] as Vec2 };
         } else if (kind === 'device') {
           this._sel = { k: 'device', ri: num('ri'), di: num('di') };
           this._commit();
@@ -331,6 +356,7 @@ export class OmniumHome3dEditor extends LitElement {
             start: ps,
             poly: roomPoly(rooms[ri]).map((q) => [...q] as Vec2),
             devs: (rooms[ri].devices as DeviceConfig[]).map((d) => [...(d.pos ?? centroid(roomPoly(rooms[ri])))] as Vec2),
+            furn: (rooms[ri].furniture ?? []).map((f) => [...f.pos] as Vec2),
           };
         } else {
           this._sel = null;
@@ -376,6 +402,21 @@ export class OmniumHome3dEditor extends LitElement {
         devs.push(dev);
         this._sel = { k: 'device', ri, di: devs.length - 1 };
         this._pending = undefined;
+        break;
+      }
+      case 'furniture': {
+        const m = this._pendingModel;
+        if (!m) return this._say(L().pickModelFirst);
+        const ri = roomAt(rooms, p);
+        if (ri < 0) return this._say(L().putFurnitureInRoom);
+        this._commit();
+        const list = (rooms[ri].furniture ??= []);
+        const item: FurnitureConfig = { model: m.url, name: m.name, pos: ps, ...(m.size ? { size: m.size } : {}) };
+        list.push(item);
+        this._sel = { k: 'furniture', ri, fi: list.length - 1 };
+        this._pendingModel = undefined;
+        this._tool = 'select';
+        if (!m.size) this._measure(item);
         break;
       }
       case 'scale':
@@ -435,6 +476,7 @@ export class OmniumHome3dEditor extends LitElement {
         const r = rooms[d.ri];
         r.polygon = d.poly.map(([x, y]) => [r3(x + dx), r3(y + dy)] as Vec2);
         (r.devices as DeviceConfig[]).forEach((dev, i) => (dev.pos = [r3(d.devs[i][0] + dx), r3(d.devs[i][1] + dy)]));
+        (r.furniture ?? []).forEach((f, i) => (f.pos = [r3(d.furn[i][0] + dx), r3(d.furn[i][1] + dy)]));
         break;
       }
       case 'opening':
@@ -442,6 +484,9 @@ export class OmniumHome3dEditor extends LitElement {
         break;
       case 'device':
         (rooms[d.ri].devices![d.di] as DeviceConfig).pos = ps;
+        break;
+      case 'furniture':
+        rooms[d.ri].furniture![d.fi].pos = snapP([d.from[0] + p[0] - d.start[0], d.from[1] + p[1] - d.start[1]]);
         break;
       case 'stairs': {
         const s = this._floor.stairs![d.si];
@@ -472,6 +517,7 @@ export class OmniumHome3dEditor extends LitElement {
     // toque sem arrastar não vira passo no "desfazer"
     if (d && d.k !== 'pan' && !this._moved) this._undo.pop();
     if (d?.k === 'device' && this._moved) this._rehomeDevice(d.ri, d.di);
+    if (d?.k === 'furniture' && this._moved) this._rehomeFurniture(d.ri, d.fi);
 
     const dr = this._draft;
     if (dr && dr.k !== 'poly') {
@@ -525,6 +571,17 @@ export class OmniumHome3dEditor extends LitElement {
     this._sel = { k: 'device', ri: to, di: rooms[to].devices!.length - 1 };
   }
 
+  /** móvel arrastado para outro cômodo passa a pertencer a ele */
+  private _rehomeFurniture(ri: number, fi: number) {
+    const rooms = this._rooms;
+    const f = rooms[ri].furniture![fi];
+    const to = roomAt(rooms, f.pos);
+    if (to < 0 || to === ri) return;
+    rooms[ri].furniture!.splice(fi, 1);
+    (rooms[to].furniture ??= []).push(f);
+    this._sel = { k: 'furniture', ri: to, fi: rooms[to].furniture!.length - 1 };
+  }
+
   private _finishPoly() {
     const d = this._draft;
     if (d?.k !== 'poly') return;
@@ -550,6 +607,7 @@ export class OmniumHome3dEditor extends LitElement {
     const rooms = this._rooms;
     if (s.k === 'room') rooms.splice(s.ri, 1);
     else if (s.k === 'device') rooms[s.ri].devices!.splice(s.di, 1);
+    else if (s.k === 'furniture') rooms[s.ri].furniture!.splice(s.fi, 1);
     else if (s.k === 'stairs') this._floor.stairs!.splice(s.si, 1);
     else if (s.k === 'opening') {
       // apaga o vão nos dois lados da parede, do maior índice para o menor
@@ -565,6 +623,8 @@ export class OmniumHome3dEditor extends LitElement {
     this._draft = undefined;
     this._scalePts = [];
     if (t !== 'device') this._pending = undefined;
+    if (t !== 'furniture') this._pendingModel = undefined;
+    else this._loadLibrary();
   }
 
   // ---------- planta de fundo ----------
@@ -920,6 +980,7 @@ export class OmniumHome3dEditor extends LitElement {
         ${(f.stairs ?? []).map((s, si) => this._renderStairs(s.from, s.to, s.width ?? 0.9, k, sel?.k === 'stairs' && sel.si === si, si))}
         ${rooms.map((r, ri) => this._renderOpenings(r, ri, k))}
         ${rooms.map((r, ri) => this._renderLabel(r, k))}
+        ${rooms.map((r, ri) => this._renderFurniture(r, ri, k))}
         ${rooms.map((r, ri) => this._renderDevices(r, ri, k))}
         ${sel?.k === 'room' && rooms[sel.ri] ? this._renderHandles(rooms[sel.ri], sel.ri, k) : nothing}
         ${this._renderDraft(k)}
@@ -972,6 +1033,22 @@ export class OmniumHome3dEditor extends LitElement {
     const area = Math.abs(signedArea(poly));
     return svg`<text x=${cx} y=${cy} text-anchor="middle" font-size=${13 * k} fill="#fff" font-weight="600" style="pointer-events:none">${this._label(r)}</text>
       <text x=${cx} y=${cy + 15 * k} text-anchor="middle" font-size=${11 * k} fill="rgba(255,255,255,.6)" style="pointer-events:none">${area.toFixed(1)} m²</text>`;
+  }
+
+  /** móvel: a "pegada" (largura × profundidade) girada, com o nome quando selecionado */
+  private _renderFurniture(r: RoomConfig, ri: number, k: number) {
+    return (r.furniture ?? []).map((f, fi) => {
+      const [w, d] = f.size ?? [0.6, 0.6];
+      const selected = this._sel?.k === 'furniture' && this._sel.ri === ri && this._sel.fi === fi;
+      return svg`<g transform="translate(${f.pos[0]} ${f.pos[1]}) rotate(${f.rotation ?? 0})">
+          <rect data-kind="furniture" data-ri=${ri} data-fi=${fi} x=${-w / 2} y=${-d / 2} width=${w} height=${d} rx=${0.06}
+            fill=${selected ? 'rgba(255,61,127,.28)' : 'rgba(228,222,212,.35)'} stroke=${selected ? '#ff3d7f' : 'rgba(228,222,212,.9)'}
+            stroke-width=${(selected ? 2.5 : 1.2) * k} style="cursor:${this._tool === 'select' ? 'grab' : 'inherit'}" />
+          <line x1=${-w / 2 + 0.08} y1=${d / 2 - 0.06} x2=${w / 2 - 0.08} y2=${d / 2 - 0.06} stroke="rgba(255,255,255,.7)"
+            stroke-width=${2 * k} style="pointer-events:none" />
+        </g>
+        ${selected && f.name ? svg`<text x=${f.pos[0]} y=${f.pos[1] - (d / 2) - 6 * k} text-anchor="middle" font-size=${10 * k} fill="#fff" style="pointer-events:none">${f.name}</text>` : nothing}`;
+    });
   }
 
   private _renderDevices(r: RoomConfig, ri: number, k: number) {
@@ -1058,9 +1135,11 @@ export class OmniumHome3dEditor extends LitElement {
     const s = this._sel;
     const rooms = this._rooms;
     if (this._tool === 'device') return this._panelDevices();
+    if (this._tool === 'furniture') return this._panelLibrary();
     if (this._tool === 'scale') return this._panelScale();
     if (s?.k === 'room' && rooms[s.ri]) return this._panelRoom(rooms[s.ri], s.ri);
     if (s?.k === 'opening' && rooms[s.ri]?.openings?.[s.oi]) return this._panelOpening(s.ri, s.oi);
+    if (s?.k === 'furniture' && rooms[s.ri]?.furniture?.[s.fi]) return this._panelFurniture(rooms[s.ri].furniture![s.fi]);
     if (s?.k === 'device' && rooms[s.ri]?.devices?.[s.di]) return this._panelDevice(rooms[s.ri].devices![s.di] as DeviceConfig);
     if (s?.k === 'stairs' && this._floor.stairs?.[s.si]) return this._panelStairs(s.si);
     const help: Partial<Record<Tool, string>> = {
@@ -1330,6 +1409,118 @@ export class OmniumHome3dEditor extends LitElement {
       <p class="hint">${L().stairsHint}</p>
       <button @click=${() => this._set(() => ([s.from, s.to] = [s.to, s.from]))}>${L().flipDirection}</button>
       <button class="danger" @click=${this._deleteSel}>${L().deleteStairs}</button>`;
+  }
+
+  // ---------- móveis 3D ----------
+
+  /** pasta da biblioteca de modelos (com index.json) */
+  private get _libraryBase() {
+    const b = this.initial?.furniture_library ?? '/local/omnium/models/';
+    return b.endsWith('/') ? b : `${b}/`;
+  }
+
+  private async _loadLibrary() {
+    if (this._library) return;
+    try {
+      const r = await fetch(`${this._libraryBase}index.json`, { cache: 'no-store' });
+      const j = r.ok ? await r.json() : { models: [] };
+      this._library = (j.models ?? []).map((m: { name: string; file: string; size?: [number, number, number] }) => ({
+        name: m.name,
+        url: this._libraryBase + m.file,
+        size: m.size,
+      }));
+    } catch {
+      this._library = [];
+    }
+  }
+
+  /** modelo sem medidas: carrega para medir (o modelo vem em metros) */
+  private async _measure(f: FurnitureConfig) {
+    try {
+      const size = modelSize(await loadModel(f.model)).map((v) => r3(v)) as [number, number, number];
+      if (size.every((v) => v > 0.02)) {
+        f.size = size;
+        this.requestUpdate();
+      }
+    } catch {
+      this._say(L().modelLoadFailed(f.model));
+    }
+  }
+
+  private _panelLibrary() {
+    const lib = this._library;
+    // modelos que já estão na planta também entram (mesmo fora da biblioteca)
+    const used = new Map<string, LibraryModel>();
+    for (const f of this._floors) for (const r of f.rooms) for (const x of r.furniture ?? []) used.set(x.model, { name: x.name ?? x.model.split('/').pop()!, url: x.model, size: x.size });
+    const all = [...(lib ?? []), ...[...used.values()].filter((u) => !lib?.some((l) => l.url === u.url))];
+    const pend = this._pendingModel;
+    const pick = (m: LibraryModel) => {
+      this._pendingModel = m;
+      this._say(L().tapWhereFurniture(m.name));
+    };
+    return html`<h3>${L().furnitureTitle}</h3>
+      <p class="hint">${pend ? L().nowTapPlan : L().furnitureHint}</p>
+      <div class="ents">
+        ${lib === undefined ? html`<p class="hint">${L().loading}</p>` : nothing}
+        ${all.map(
+          (m) => html`<button class="ent ${pend?.url === m.url ? 'sel' : ''}" @click=${() => pick(m)}>
+            <i style="background:#e4ded4"></i>
+            <span><b>${m.name}</b><small>${m.size ? m.size.map((v) => v.toFixed(2)).join(' × ') + ' m' : m.url}</small></span>
+          </button>`,
+        )}
+        ${lib && !all.length ? html`<p class="hint">${L().libraryEmpty(this._libraryBase)}</p>` : nothing}
+      </div>
+      <label
+        >${L().modelUrl}
+        <input placeholder=${`${this._libraryBase}sofa.glb`} .value=${this._modelUrl} @input=${(e: Event) => (this._modelUrl = val(e))} />
+      </label>
+      <button
+        ?disabled=${!this._modelUrl.trim()}
+        @click=${() => pick({ name: this._modelUrl.trim().split('/').pop()!.replace(/\.glb$/i, ''), url: this._modelUrl.trim() })}
+      >
+        ${L().useModel}
+      </button>`;
+  }
+
+  private _panelFurniture(f: FurnitureConfig) {
+    const size = f.size ?? [0.6, 0.6, 0.6];
+    const setSize = (i: number, v: number) =>
+      this._set(() => {
+        const next = [...size] as [number, number, number];
+        next[i] = v > 0 ? r3(v) : next[i];
+        f.size = next;
+      });
+    const turn = (d: number) => this._set(() => (f.rotation = (((f.rotation ?? 0) + d) % 360 + 360) % 360));
+    return html`<h3>${L().furnitureItem}</h3>
+      <label>${L().name}<input .value=${f.name ?? ''} @change=${(e: Event) => this._set(() => (f.name = val(e) || undefined))} /></label>
+      <label
+        >${L().rotation(f.rotation ?? 0)}
+        <input type="range" min="0" max="345" step="15" .value=${String(f.rotation ?? 0)}
+          @pointerdown=${() => this._commit()}
+          @input=${(e: Event) => ((f.rotation = num(e)), this.requestUpdate())} />
+      </label>
+      <div class="row">
+        <button @click=${() => turn(-90)}>⟲ 90°</button>
+        <button @click=${() => turn(90)}>⟳ 90°</button>
+      </div>
+      <div class="row three">
+        ${([L().widthM, L().depthM, L().heightM] as string[]).map(
+          (label, i) => html`<label
+            >${label}<input type="number" step="0.05" min="0.05" .value=${String(size[i])} @change=${(e: Event) => setSize(i, num(e))}
+          /></label>`,
+        )}
+      </div>
+      <p class="hint">${L().sizeHint}</p>
+      <label
+        >${L().look}
+        <select @change=${(e: Event) => this._set(() => (f.look = (val(e) || undefined) as FurnitureConfig['look']))}>
+          <option value="" ?selected=${!f.look}>${L().lookDefault}</option>
+          <option value="maquete" ?selected=${f.look === 'maquete'}>${L().lookMaquete}</option>
+          <option value="real" ?selected=${f.look === 'real'}>${L().lookReal}</option>
+        </select>
+      </label>
+      <p class="hint">${f.model}</p>
+      <button class="danger" @click=${this._deleteSel}>${L().removeFromPlan}</button>`;
   }
 
   private _panelDevices() {
@@ -1658,6 +1849,12 @@ export class OmniumHome3dEditor extends LitElement {
     .row > * {
       flex: 1;
       min-width: 0;
+    }
+    .row.three {
+      align-items: end;
+    }
+    .row.three label {
+      font-size: 12px;
     }
     aside > * {
       flex: none;
