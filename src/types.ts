@@ -52,6 +52,21 @@ export interface OpeningConfig {
   width: number;
 }
 
+/** móvel 3D: um modelo GLB (de fotos, scan ou qualquer editor 3D) posicionado no cômodo */
+export interface FurnitureConfig {
+  /** URL do modelo .glb, ex.: /local/omnium/models/sofa.glb */
+  model: string;
+  name?: string;
+  /** centro do móvel no piso (m) */
+  pos: Vec2;
+  /** giro em graus, sentido horário visto de cima */
+  rotation?: number;
+  /** largura, profundidade e altura reais (m); o modelo é esticado para caber */
+  size?: [number, number, number];
+  /** "maquete": cor única no estilo da casa; "real": cores/texturas do modelo. Padrão: furniture_look do card */
+  look?: 'maquete' | 'real';
+}
+
 export interface RoomConfig {
   /** opcional quando `area` está definida: aí o nome vem da área do HA */
   name?: string;
@@ -71,6 +86,8 @@ export interface RoomConfig {
   /** binary_sensor de presença/movimento: acende o piso do cômodo */
   motion?: string;
   devices?: (string | DeviceConfig)[];
+  /** móveis em 3D (modelos GLB) */
+  furniture?: FurnitureConfig[];
 }
 
 export interface StairConfig {
@@ -132,6 +149,10 @@ export interface CardConfig {
   /** mostra o botão de régua para descobrir coordenadas tocando no piso */
   show_coords?: boolean;
   /** ações (scripts, cenas, automações) no painel ⚡; padrão: todas */
+  /** visual padrão dos móveis 3D: "maquete" (padrão) ou "real" */
+  furniture_look?: 'maquete' | 'real';
+  /** pasta dos modelos dos móveis, com o index.json da biblioteca (padrão /local/omnium/models/) */
+  furniture_library?: string;
   actions?: string[];
   /** atalhos fixos no alto da tela (ids de script/cena/automação) */
   actions_pinned?: string[];

@@ -1,4 +1,4 @@
-import type { CardConfig, DeviceConfig, FloorConfig, OpeningConfig, RoomConfig, StairConfig, Vec2 } from './types';
+import type { CardConfig, DeviceConfig, FloorConfig, FurnitureConfig, OpeningConfig, RoomConfig, StairConfig, Vec2 } from './types';
 import { t } from './i18n';
 
 export interface Device {
@@ -54,6 +54,7 @@ export interface Room {
   humidity?: string;
   motion?: string;
   devices: Device[];
+  furniture: FurnitureConfig[];
 }
 
 const ROOM_COLORS = ['#c9b79c', '#a9c0a6', '#9fb4c7', '#c7a9a9', '#b7a9c7', '#c7c09f', '#9fc7c0', '#c7b39f'];
@@ -86,6 +87,7 @@ export function buildRooms(
       humidity: rc.humidity,
       motion: rc.motion,
       devices: [],
+      furniture: (rc.furniture ?? []).filter((f) => f?.model && Array.isArray(f.pos)),
     };
     const devs = (rc.devices ?? [])
       .map((d) => (typeof d === 'string' ? { entity: d } : d))

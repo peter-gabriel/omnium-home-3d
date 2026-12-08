@@ -9,7 +9,7 @@ import { listActions, loadTargets, runAction, type ActionItem, type ActionTarget
 import './editor';
 import type { CardConfig, Hass, HassEntity, Vec2 } from './types';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 
 
 class OmniumHome3d extends LitElement {
@@ -160,6 +160,7 @@ class OmniumHome3d extends LitElement {
         wallThickness: this._config.wall_thickness ?? 0.12,
         floorHeight: this._config.floor_height ?? 2.9,
         quality: this._config.quality,
+        furnitureLook: this._config.furniture_look,
         north: this._config.north,
       },
       {

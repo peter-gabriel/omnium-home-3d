@@ -16,6 +16,7 @@ A Home Assistant Lovelace card that shows your home in **3D**, made for a tablet
 - **Actions:** the ⚡ button opens your scenes and scripts. Those that touch the selected room come first. Pin the ones you use most to the top of the screen.
 - **Music:** a Spotify panel with search, library and speaker picker, plus a now-playing widget (see [Music](#music)).
 - **Floor plan editor:** draw rooms, doors, stairs and devices on the tablet itself, over a photo of your floor plan.
+- **3D furniture:** your own furniture in 3D, made from photos or a video of each piece (see [3D furniture](#3d-furniture)).
 - **Area sync:** link each room to a Home Assistant area. When you save, the card can create the missing areas and floors and move each device to its room's area.
 - **Idle mode:** after a while without touches it goes back to the overview and slowly rotates.
 - **Battery friendly:** the scene is only redrawn when something changes.
@@ -140,6 +141,8 @@ A single-floor home can use `rooms:` at the top level instead of `floors:`.
 | `sun_entity` | `sun.sun` | Sun used for the time of day and the shadows. |
 | `sky` | `true` | `false` for a plain background. |
 | `weather_effects` | `true` | `false` turns off animated clouds, rain and snow. They also stop with the system's "reduce motion". |
+| `furniture_look` | `maquete` | Default look of the 3D furniture: `maquete` or `real`. |
+| `furniture_library` | `/local/omnium/models/` | Folder with the furniture models and their `index.json`. |
 | `actions` | all | Scripts and scenes listed in the ⚡ panel. |
 | `actions_pinned` | — | Scripts, scenes or automations shown as shortcuts at the top. |
 | `music` | — | Music panel, see below. |
@@ -177,6 +180,67 @@ music:
 - **Speakers on the plan:** add a device with `speaker: <source name>` to place a speaker. Tapping it moves the music there; tapping the playing speaker pauses or resumes it, and it glows green while playing.
 
 The music panel is the [Omnium Music](https://github.com/peter-gabriel/omnium-music), bundled in Omnium Home 3D. You can also install it on its own to use in any dashboard.
+
+## 3D furniture
+
+Rooms can hold real furniture in 3D: your sofa, bed or table, made from photos or a video of the piece. The photos are only used to build the model; the dashboard shows the 3D object.
+
+### 1. Make the model (on a Mac)
+
+```bash
+npm install
+npm run furniture -- ~/Pictures/sofa --name sofa          # a folder of photos
+npm run furniture -- ~/Movies/armchair.mov --name armchair # or a video walking around it
+```
+
+- **Photos:** 20 to 40 photos all around the piece, from two heights, with even light and some overlap between them. A slow video circling the piece also works (60 frames are taken from it).
+- **What it does, all on your Mac:** Apple's Object Capture turns the photos into a textured model; then textures are shrunk, the mesh is simplified to about 20 000 triangles and compressed, so it stays light for the tablet.
+- **Output:** `models/<name>.glb` plus `models/index.json`, the library the editor reads. `models/` is ignored by git: scans of your home stay private.
+- Object Capture needs macOS 12 or newer on Apple Silicon (or an Intel Mac with a 4 GB+ AMD GPU). On other systems, pass a `.obj` or `.glb` made by any scanning app instead of photos.
+- Glass, mirrors and very shiny or black surfaces scan badly.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--name` | from the input | File name and library name. |
+| `--out` | `models` | Output folder. |
+| `--detail` | `reduced` | Object Capture detail: `preview`, `reduced`, `medium` or `full`. |
+| `--frames` | `60` | Frames taken from a video. |
+| `--triangles` | `20000` | Triangle budget. |
+| `--texture` | `1024` | Largest texture side, in pixels. |
+| `--up` | — | The model came out lying down: `x`, `-x`, `z` or `-z` is the axis that should point up. |
+| `--turn` | — | Turn the model around the vertical axis, in degrees. |
+
+### 2. Copy it to Home Assistant
+
+Copy the `.glb` files and `index.json` to `/config/www/omnium/models/` (for example with the Studio Code Server or Samba add-on). Home Assistant serves them at `/local/omnium/models/`.
+
+### 3. Place it
+
+In the floor plan editor, pick the **Furniture** tool, choose the model and tap the room. Then, in the side panel:
+
+- drag it to move it, even to another room;
+- turn it with the slider or the 90° buttons. The light edge on the plan marks the model's back;
+- set its **real width, depth and height**. The model is stretched to fit, which also fixes a scan with the wrong scale;
+- choose its look: **Model** (one neutral color, like the rest of the house) or **Real** (the colors of the scan).
+
+```yaml
+furniture_look: maquete                    # default look: maquete | real
+furniture_library: /local/omnium/models/   # folder with index.json
+floors:
+  - name: Ground floor
+    rooms:
+      - name: Living room
+        rect: [0, 0, 6, 5]
+        furniture:
+          - model: /local/omnium/models/sofa.glb
+            name: Sofa
+            pos: [3, 3.9]          # center on the plan (m)
+            rotation: 90           # degrees, clockwise
+            size: [2.1, 0.9, 0.85] # width, depth, height (m)
+            look: real             # optional, overrides furniture_look
+```
+
+If a model can't be loaded, a box of its size is shown in its place.
 
 ## Development
 
