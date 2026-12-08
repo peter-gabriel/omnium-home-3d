@@ -21,7 +21,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "ha": "vite build --watch & vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "furniture": "node scripts/furniture/make-furniture.mjs"
   },
   "dependencies": {
     "lit": "^3.3.3",
@@ -29,7 +30,12 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "@types/three": "^0.187.0",
+    "meshoptimizer": "^1.3.0",
+    "obj2gltf": "^3.2.0",
     "typescript": "^5.9.3",
     "vite": "^6.4.6",
     "vitest": "^3.2.7"

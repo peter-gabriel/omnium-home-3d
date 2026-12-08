@@ -1,7 +1,11 @@
 // HA falso para desenvolver sem o Home Assistant: `npm run dev`
 import '../src/omnium-home-3d';
 import type { Hass, HassEntity } from '../src/types';
-import { DEMO_FLOORS } from '../src/house';
+import { DEMO_FLOORS, demoFloors } from '../src/house';
+import { setLanguage } from '../src/i18n';
+
+// nomes da casa de exemplo já no idioma do demo (?lang=en | pt-BR | es)
+setLanguage({ language: new URLSearchParams(location.search).get('lang') ?? 'pt-BR' });
 
 const now = new Date().toISOString();
 const ent = (entity_id: string, state: string, attributes: Record<string, unknown> = {}): HassEntity => ({
@@ -323,6 +327,14 @@ function push() {
 card.setConfig({
   type: 'custom:omnium-home-3d',
   height: '100vh',
+  // casa de exemplo com um sofá 3D na sala (?look=real mostra as cores do modelo)
+  floors: demoFloors().map((f, i) =>
+    i === 0
+      ? { ...f, rooms: f.rooms.map((r, j) => (j === 0 ? { ...r, furniture: [{ model: '/demo/models/sofa.glb', name: 'Sofá', pos: [3, 3.9], size: [2.1, 0.9, 0.85] }] } : r)) }
+      : f,
+  ) as any,
+  furniture_library: '/demo/models/',
+  furniture_look: (new URLSearchParams(location.search).get('look') as any) ?? undefined,
   title: 'Casa (demo)',
   show_coords: true,
   idle_seconds: 120,
